@@ -1,0 +1,8 @@
+{
+  "name": "pixel-survivor-online",
+  "version": "1.0.0",
+  "description": "Game sinh tồn pixel co-op nhiều người chơi",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
