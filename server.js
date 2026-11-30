@@ -8,7 +8,9 @@ const LBF=path.join(process.env.DATA_DIR||__dirname,'leaderboard.json');let LB=[
 try{LB=JSON.parse(fs.readFileSync(LBF,'utf8'))}catch(e){}
 function addScore(r){LB.push(r);LB.sort((a,b)=>b.score-a.score);LB=LB.slice(0,10);fs.writeFile(LBF,JSON.stringify(LB),()=>{})}
 /* ---- HTTP: phục vụ index.html ---- */
+const MIME={'.png':'image/png','.json':'application/json','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8'};
 const srv=http.createServer((q,s)=>{if(q.url==='/health'){s.end('ok');return}
+ if(q.url.startsWith('/assets/')){const p=path.normalize(decodeURIComponent(q.url.split('?')[0])).replace(/^([\\/])+/,'');if(p.includes('..')){s.writeHead(403);s.end();return}fs.readFile(path.join(__dirname,p),(e,d)=>{if(e){s.writeHead(404);s.end('not found');return}s.writeHead(200,{'Content-Type':MIME[path.extname(p)]||'application/octet-stream','Cache-Control':'public, max-age=86400'});s.end(d)});return}
  fs.readFile(path.join(__dirname,'index.html'),(e,d)=>{if(e){s.writeHead(500);s.end('error');return}
  s.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'});s.end(d)})});
 /* ---- WebSocket tối giản (RFC 6455) ---- */
@@ -40,7 +42,7 @@ const NPC=[{n:'Thương nhân',x:CX-58,y:CX-22,k:'shop'},{n:'Thợ rèn',x:CX+58
 const NH=[4,5,6,8,10,1],NR=[0,0,1,2,3,0],PW=[1,1.4,2,3,4.5],WD=[3,5,8,13,20],AD=[0,2,4,7,11],MHB=[0,20,45,70,100],RM=[1,1.25,1.55,2];
 const ZH=[1,2.2,3.6,5.5],ZD=[4,7,11,16],BHP=[220,480,860,1500],BD=[12,18,26,36];
 const COST=[null,{w:6,s:6},{w:6,s:4,i:8},{i:6,g:8},{g:6,d:8}],RN=['Thường','Hiếm','Sử thi','Huyền thoại'],TN=['Gỗ','Đá','Sắt','Vàng','Kim cương'],SN=['Kiếm','Giáp','Cuốc'];
-const RK=['w','s','i','g','d'],RES={w:'GỖ',s:'ĐÁ',i:'SẮT',g:'VÀNG',d:'KIM CƯƠNG',f:'THỨC ĂN',p:'BÌNH MÁU'},ZNS=['Rừng Xanh','Sa Mạc','Đồng Tuyết','Hầm Lửa'],BNS=['Quỷ Vương','Golem Đá','Vua Xương','Rồng Lửa'];
+const RK=['w','s','i','g','d'],RES={w:'GỖ',s:'ĐÁ',i:'SẮT',g:'VÀNG',d:'KIM CƯƠNG',f:'THỨC ĂN',p:'BÌNH MÁU'},ZNS=['Rừng Xanh','Sa Mạc','Đồng Tuyết','Hầm Lửa'],BNS=['Slime Khổng Lồ','Quỷ Một Mắt','Thiên Cẩu Xanh','Linh Hỏa'];
 const SKU=[1,3,6],SKC=[[5,14,20],[4,10,22],[5,8,20],[5,8,22]],SKN=[['Chém Xoáy','Khiên Thánh','Giáng Sấm'],['Cầu Lửa','Băng Giá','Mưa Sao Băng'],['Loạt Tên','Tên Xuyên','Mưa Tên'],['Tập Kích','Phi Tiêu Độc','Bóng Đêm']];
 const BUY=[{n:'Thức ăn x5',c:12,it:{f:5}},{n:'Bình máu',c:30,it:{p:1}},{n:'Gỗ x10',c:25,it:{w:10}},{n:'Đá x10',c:35,it:{s:10}},{n:'Sắt x3',c:90,it:{i:3}},{n:'Vàng x3',c:220,it:{g:3}},{n:'Kim cương x2',c:600,it:{d:2}}];
 const SELLP={w:1,s:2,i:6,g:14,d:40,f:2},ENCH=[1,.95,.9,.8,.7,.6,.5,.4,.3,.2];
@@ -61,7 +63,7 @@ function newRoom(){let code;do code=Math.random().toString(36).slice(2,6).toUppe
 function initWorld(r){const w=gen(r.seed);r.nodes=w.nodes.map((n,i)=>({id:i,t:n[0],x:n[1],y:n[2],hp:NH[n[0]],dead:0,rt:0}));
  r.camps=w.camps.map(c=>({...c,cnt:0,t:R(5,15)}));r.en=[];r.bl=[];r.pb=[];r.zn=[];r.ev=[];r.eid=1;r.time=CYCLE*.1;r.bAlive=[0,0,0,0];r.bT=[0,0,0,0];r.won=false;r.chest={w:0,s:0,i:0,g:0,d:0,f:0,p:0};
  BH.forEach((h,z)=>spawnBoss(r,z));for(const c of r.camps)while(c.cnt<c.n){mkMon(r,c.z,c.x+R(-18,18),c.y+R(-18,18),c,false);c.cnt++}}
-function spawnBoss(r,z){const[x,y]=BH[z];r.en.push({id:r.eid++,k:3,z,x,y,hx:x,hy:y,hp:BHP[z],mhp:BHP[z],r:11,sp:20+z*3,dmg:BD[z],fl:0,m:0,t:0,sh:2.5,ch:4,sm:9,eng:0,p2:0,vx:0,vy:0,ph:R(0,6)});r.bAlive[z]=1}
+function spawnBoss(r,z){const[x,y]=BH[z];r.en.push({id:r.eid++,k:3,z,x,y,hx:x,hy:y,hp:BHP[z],mhp:BHP[z],r:18,sp:20+z*3,dmg:BD[z],fl:0,m:0,t:0,sh:2.5,ch:4,sm:9,eng:0,p2:0,vx:0,vy:0,ph:R(0,6)});r.bAlive[z]=1}
 function mkMon(r,z,x,y,camp,night){const k=z===0?(Math.random()<.25?2:0):Math.random()*3|0,hp=Math.round([4,2.5,4][k]*ZH[z]);
  const e={id:r.eid++,k,z,x,y,hx:x,hy:y,hp,mhp:hp,r:[7,6,6][k],sp:[22,44,36][k]+z*3,dmg:Math.round(ZD[z]*[1,.8,1.1][k]),fl:0,camp,night,ph:R(0,6),eng:night?1:0,m:0};r.en.push(e);return e}
 /* ---- cấp độ, xu, nhiệm vụ ---- */
@@ -178,7 +180,7 @@ function snapFor(r,p,dn){const VR=270,vis=(x,y)=>Math.abs(x-p.x)<VR&&Math.abs(y-
  me:{it:RK.map(k=>p.it[k]).concat(p.it.f,p.it.p),gw:[p.gw.t,p.gw.r,p.gw.e],ga:[p.ga.t,p.ga.r,p.ga.e],gp:p.gp,hp:Math.ceil(p.hp),mhp:p.mhp,hun:Math.ceil(p.hun),sc:Math.round(p.sc),dead:p.dead?1:0,rt:Math.ceil(p.rt),bk:p.bk,
   lvl:p.lvl,xp:p.xp,xn:xpNeed(p.lvl),coin:p.coin,cd:p.cds.map(c=>Math.max(0,Math.round(c*10)/10)),cdm:SKC[p.sk],bf:bf(p),pcd:Math.max(0,Math.round(p.pcd*10)/10),
   q:p.q.map(q=>[q.txt,q.pg,q.n,q.coin,q.xp,q.gear?1:0]),ch:RK.map(k=>r.chest[k]).concat(r.chest.f,r.chest.p),sk:p.sk},
- p:[...r.pl.values()].map(q=>[q.id,r1(q.x),r1(q.y),Math.ceil(q.hp),q.mhp,q.face,q.iv>0?1:0,q.dead?1:0,q.sk,q.name,q.gw.t,bf(q),q.lvl]),
+ p:[...r.pl.values()].map(q=>[q.id,r1(q.x),r1(q.y),Math.ceil(q.hp),q.mhp,q.face,q.iv>0?1:0,q.dead?1:0,q.sk,q.name,q.gw.t,bf(q),q.lvl,q.ga.t]),
  e:r.en.filter(m=>vis(m.x,m.y)).map(m=>[m.id,m.k,m.z,r1(m.x),r1(m.y),Math.ceil(m.hp),m.mhp,m.fl>0?1:0,m.m|0,m.eng|0,(m.slow>0?1:0)|(m.stun>0?2:0)|(m.psn>0?4:0)]),
  b:r.bl.filter(b=>vis(b.x,b.y)).map(b=>[r1(b.x),r1(b.y),b.z]),
  pj:r.pb.filter(b=>vis(b.x,b.y)).map(b=>[r1(b.x),r1(b.y),b.k,Math.round(b.a*100)/100]),
