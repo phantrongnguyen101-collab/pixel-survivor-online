@@ -98,7 +98,7 @@ const mkc=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;
 const rc=(x,X,Y,w,h,c)=>{x.fillStyle=c;x.fillRect(X,Y,w,h)};
 /* ======== tải bộ ảnh Ninja Adventure (CC0) ======== */
 const A={};let READY=false,GROUND=[],PLZ=null,WATER=[];
-function loadAssets(){return fetch('assets/manifest.json').then(r=>r.json()).then(man=>Promise.all(Object.keys(man).map(k=>new Promise(res=>{const im=new Image();im.onload=()=>res();im.onerror=()=>res();im.src='assets/'+man[k].f;A[k]={...man[k],im}}))))}
+function loadAssets(){return Promise.all([fetch('assets/manifest.json').then(r=>r.json()),new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>rej(new Error('atlas'));im.src='assets/atlas.png'})]).then(([man,atlas])=>{for(const k in man){const m=man[k],c=mkc(m.w,m.h);c.getContext('2d').drawImage(atlas,m.x,m.y,m.w,m.h,0,0,m.w,m.h);A[k]={...m,im:c}}})}
 function whiteOf(k){const a=A[k];if(!a.wh){const c=mkc(a.w,a.h),x=c.getContext('2d');x.drawImage(a.im,0,0);const d=x.getImageData(0,0,c.width,c.height),p=d.data;for(let i=0;i<p.length;i+=4)if(p[i+3]>0){p[i]=p[i+1]=p[i+2]=255}x.putImageData(d,0,0);a.wh=c}return a.wh}
 function tintImg(im,m){const c=mkc(im.width,im.height),x=c.getContext('2d');x.drawImage(im,0,0);const d=x.getImageData(0,0,c.width,c.height),p=d.data;for(let i=0;i<p.length;i+=4){p[i]=Math.min(255,p[i]*m[0]);p[i+1]=Math.min(255,p[i+1]*m[1]);p[i+2]=Math.min(255,p[i+2]*m[2])}x.putImageData(d,0,0);return c}
 function mixImg(im,t,a){const c=mkc(im.width,im.height),x=c.getContext('2d');x.drawImage(im,0,0);const d=x.getImageData(0,0,c.width,c.height),p=d.data;for(let i=0;i<p.length;i+=4){p[i]=p[i]*(1-a)+t[0]*a;p[i+1]=p[i+1]*(1-a)+t[1]*a;p[i+2]=p[i+2]*(1-a)+t[2]*a}x.putImageData(d,0,0);return c}

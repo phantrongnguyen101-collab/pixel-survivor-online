@@ -10,7 +10,9 @@ function addScore(r){LB.push(r);LB.sort((a,b)=>b.score-a.score);LB=LB.slice(0,10
 /* ---- HTTP: phục vụ index.html ---- */
 const MIME={'.png':'image/png','.json':'application/json','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8'};
 const srv=http.createServer((q,s)=>{if(q.url==='/health'){s.end('ok');return}
- if(q.url.startsWith('/assets/')){const p=path.normalize(decodeURIComponent(q.url.split('?')[0])).replace(/^([\\/])+/,'');if(p.includes('..')){s.writeHead(403);s.end();return}fs.readFile(path.join(__dirname,p),(e,d)=>{if(e){s.writeHead(404);s.end('not found');return}s.writeHead(200,{'Content-Type':MIME[path.extname(p)]||'application/octet-stream','Cache-Control':'public, max-age=86400'});s.end(d)});return}
+ if(q.url.startsWith('/assets/')){const nm=path.basename(decodeURIComponent(q.url.split('?')[0]));if(!/^[\w.\- ]+$/.test(nm)||!(/\.(png|txt|ttf)$/i.test(nm)||nm==='manifest.json')){s.writeHead(403);s.end();return}
+  const tryRead=(list,i)=>{if(i>=list.length){s.writeHead(404);s.end('not found');return}fs.readFile(list[i],(e,d)=>{if(e){tryRead(list,i+1);return}s.writeHead(200,{'Content-Type':MIME[path.extname(nm)]||'application/octet-stream','Cache-Control':'public, max-age=86400'});s.end(d)})};
+  tryRead([path.join(__dirname,'assets',nm),path.join(__dirname,nm)],0);return}
  fs.readFile(path.join(__dirname,'index.html'),(e,d)=>{if(e){s.writeHead(500);s.end('error');return}
  s.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'});s.end(d)})});
 /* ---- WebSocket tối giản (RFC 6455) ---- */
