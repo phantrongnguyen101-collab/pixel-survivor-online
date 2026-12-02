@@ -8,11 +8,49 @@ const LBF=path.join(process.env.DATA_DIR||__dirname,'leaderboard.json');let LB=[
 try{LB=JSON.parse(fs.readFileSync(LBF,'utf8'))}catch(e){}
 function addScore(r){LB.push(r);LB.sort((a,b)=>b.score-a.score);LB=LB.slice(0,10);fs.writeFile(LBF,JSON.stringify(LB),()=>{})}
 /* ---- HTTP: phục vụ index.html ---- */
-const MIME={'.png':'image/png','.json':'application/json','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8'};
-const srv=http.createServer((q,s)=>{if(q.url==='/health'){s.end('ok');return}
- if(q.url.startsWith('/assets/')){const nm=path.basename(decodeURIComponent(q.url.split('?')[0]));if(!/^[\w.\- ]+$/.test(nm)||!(/\.(png|txt|ttf)$/i.test(nm)||nm==='manifest.json')){s.writeHead(403);s.end();return}
-  const tryRead=(list,i)=>{if(i>=list.length){s.writeHead(404);s.end('not found');return}fs.readFile(list[i],(e,d)=>{if(e){tryRead(list,i+1);return}s.writeHead(200,{'Content-Type':MIME[path.extname(nm)]||'application/octet-stream','Cache-Control':'public, max-age=86400'});s.end(d)})};
-  tryRead([path.join(__dirname,'assets',nm),path.join(__dirname,nm)],0);return}
+const MIME={'.png':'image/png','.json':'application/json','.ttf':'font/ttf','.txt':'text/plain; charset=utf-8','.ogg':'audio/ogg','.webmanifest':'application/manifest+json'};
+const ROOT_OK=new Set(['site.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png']);
+const ASSET_OK=n=>/^[\w.\- ]+$/.test(n)&&(/\.(png|txt|ttf|ogg)$/i.test(n)||n==='manifest.json'||n==='sfx-map.json');
+function serveFiles(s,list,nm){const go=i=>{if(i>=list.length){s.writeHead(404);s.end('not found');return}fs.readFile(list[i],(e,d)=>{if(e){go(i+1);return}s.writeHead(200,{'Content-Type':MIME[path.extname(nm)]||'application/octet-stream','Cache-Control':'public, max-age=86400'});s.end(d)})};go(0)}
+/* ---- lưu trữ: Upstash Redis (REST) nếu có biến môi trường, nếu không thì file JSON ---- */
+const UP_URL=process.env.UPSTASH_REDIS_REST_URL,UP_TOK=process.env.UPSTASH_REDIS_REST_TOKEN;
+const DBF=path.join(process.env.DATA_DIR||__dirname,'accounts.json');let mem={};try{mem=JSON.parse(fs.readFileSync(DBF,'utf8'))}catch(e){}
+let dbT=null;const dbFlush=()=>fs.writeFile(DBF,JSON.stringify(mem),()=>{});
+async function up(cmd){const r=await fetch(UP_URL,{method:'POST',headers:{Authorization:'Bearer '+UP_TOK},body:JSON.stringify(cmd)});const j=await r.json();if(j.error)throw new Error(j.error);return j.result}
+const store={kind:UP_URL?'upstash':'file',
+ async get(k){if(UP_URL){const v=await up(['GET',k]);return v?JSON.parse(v):null}return mem[k]===undefined?null:JSON.parse(JSON.stringify(mem[k]))},
+ async set(k,v){if(UP_URL){await up(['SET',k,JSON.stringify(v)]);return}mem[k]=JSON.parse(JSON.stringify(v));clearTimeout(dbT);dbT=setTimeout(dbFlush,400)},
+ async setnx(k,v){if(UP_URL)return (await up(['SET',k,JSON.stringify(v),'NX']))==='OK';if(mem[k]!==undefined)return false;mem[k]=JSON.parse(JSON.stringify(v));clearTimeout(dbT);dbT=setTimeout(dbFlush,400);return true}};
+const scrypt=(p,salt)=>new Promise((res,rej)=>crypto.scrypt(p,salt,32,(e,k)=>e?rej(e):res(k)));
+let SECRET=process.env.AUTH_SECRET||null;
+async function secret(){if(SECRET)return SECRET;let v=await store.get('secret');if(!v){v=crypto.randomBytes(32).toString('hex');if(!(await store.setnx('secret',v)))v=await store.get('secret')}SECRET=v;return v}
+async function mkToken(u){const sec=await secret(),pl=Buffer.from(JSON.stringify({u,e:Date.now()+30*864e5})).toString('base64url');return pl+'.'+crypto.createHmac('sha256',sec).update(pl).digest('base64url')}
+async function verifyToken(t){if(typeof t!=='string'||t.length>400)return null;const[pl,sig]=t.split('.');if(!pl||!sig)return null;const sec=await secret(),exp=crypto.createHmac('sha256',sec).update(pl).digest('base64url'),a=Buffer.from(sig),b=Buffer.from(exp);if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return null;try{const o=JSON.parse(Buffer.from(pl,'base64url').toString());return o.e>Date.now()&&typeof o.u==='string'?o.u:null}catch(e){return null}}
+const rl=new Map();const limited=ip=>{const now=Date.now(),a=(rl.get(ip)||[]).filter(t=>now-t<60000);a.push(now);rl.set(ip,a);return a.length>12};
+setInterval(()=>{const now=Date.now();for(const[k,a]of rl)if(!a.some(t=>now-t<60000))rl.delete(k)},60000);
+const jres=(s,code,o)=>{s.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store'});s.end(JSON.stringify(o))};
+function api(q,s,url){const ip=String(q.headers['x-forwarded-for']||q.socket.remoteAddress||'').split(',')[0].trim();if(limited(ip)){jres(s,429,{ok:false,m:'Thử quá nhiều lần, hãy chờ 1 phút'});return}
+ let body='';q.on('data',d=>{body+=d;if(body.length>2048)q.destroy()});
+ q.on('end',async()=>{let b;try{b=JSON.parse(body)}catch(e){jres(s,400,{ok:false,m:'Dữ liệu không hợp lệ'});return}
+  try{
+   if(url==='/api/check'){const u=await verifyToken(b.token),rec=u&&await store.get('u:'+u);if(!rec){jres(s,200,{ok:false});return}jres(s,200,{ok:true,name:rec.name,sk:rec.prog?rec.prog.sk:null});return}
+   const un=String(b.u||'').trim(),pw=String(b.p||'');
+   if(!/^[A-Za-z0-9_]{3,16}$/.test(un)){jres(s,200,{ok:false,m:'Tên tài khoản 3-16 ký tự: chữ không dấu, số hoặc _'});return}
+   if(pw.length<6||pw.length>64){jres(s,200,{ok:false,m:'Mật khẩu phải từ 6 đến 64 ký tự'});return}
+   const key='u:'+un.toLowerCase();
+   if(url==='/api/register'){const salt=crypto.randomBytes(16).toString('hex'),h=(await scrypt(pw,salt)).toString('hex'),rec={name:un,salt,h,created:Date.now(),prog:null};
+    if(!(await store.setnx(key,rec))){jres(s,200,{ok:false,m:'Tên tài khoản đã có người dùng'});return}
+    jres(s,200,{ok:true,token:await mkToken(un.toLowerCase()),name:un,sk:null});return}
+   if(url==='/api/login'){const rec=await store.get(key);if(!rec){jres(s,200,{ok:false,m:'Sai tên tài khoản hoặc mật khẩu'});return}
+    const h=await scrypt(pw,rec.salt),a=Buffer.from(rec.h,'hex');if(a.length!==h.length||!crypto.timingSafeEqual(a,h)){jres(s,200,{ok:false,m:'Sai tên tài khoản hoặc mật khẩu'});return}
+    jres(s,200,{ok:true,token:await mkToken(un.toLowerCase()),name:rec.name,sk:rec.prog?rec.prog.sk:null});return}
+   jres(s,404,{ok:false})
+  }catch(e){console.error('api error',e.message);jres(s,500,{ok:false,m:'Lỗi máy chủ lưu trữ, hãy thử lại sau'})}})}
+const srv=http.createServer((q,s)=>{const url=q.url.split('?')[0];
+ if(url==='/health'){s.end('ok');return}
+ if(q.method==='POST'&&url.startsWith('/api/')){api(q,s,url);return}
+ if(url.startsWith('/assets/')){let nm;try{nm=path.basename(decodeURIComponent(url))}catch(e){nm=''}if(!ASSET_OK(nm)){s.writeHead(403);s.end();return}serveFiles(s,[path.join(__dirname,'assets',nm),path.join(__dirname,nm)],nm);return}
+ const rn=url.slice(1);if(ROOT_OK.has(rn)){serveFiles(s,[path.join(__dirname,rn),path.join(__dirname,'assets',rn)],rn);return}
  fs.readFile(path.join(__dirname,'index.html'),(e,d)=>{if(e){s.writeHead(500);s.end('error');return}
  s.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'});s.end(d)})});
 /* ---- WebSocket tối giản (RFC 6455) ---- */
@@ -182,7 +220,7 @@ function snapFor(r,p,dn){const VR=270,vis=(x,y)=>Math.abs(x-p.x)<VR&&Math.abs(y-
  me:{it:RK.map(k=>p.it[k]).concat(p.it.f,p.it.p),gw:[p.gw.t,p.gw.r,p.gw.e],ga:[p.ga.t,p.ga.r,p.ga.e],gp:p.gp,hp:Math.ceil(p.hp),mhp:p.mhp,hun:Math.ceil(p.hun),sc:Math.round(p.sc),dead:p.dead?1:0,rt:Math.ceil(p.rt),bk:p.bk,
   lvl:p.lvl,xp:p.xp,xn:xpNeed(p.lvl),coin:p.coin,cd:p.cds.map(c=>Math.max(0,Math.round(c*10)/10)),cdm:SKC[p.sk],bf:bf(p),pcd:Math.max(0,Math.round(p.pcd*10)/10),
   q:p.q.map(q=>[q.txt,q.pg,q.n,q.coin,q.xp,q.gear?1:0]),ch:RK.map(k=>r.chest[k]).concat(r.chest.f,r.chest.p),sk:p.sk},
- p:[...r.pl.values()].map(q=>[q.id,r1(q.x),r1(q.y),Math.ceil(q.hp),q.mhp,q.face,q.iv>0?1:0,q.dead?1:0,q.sk,q.name,q.gw.t,bf(q),q.lvl,q.ga.t]),
+ p:[...r.pl.values()].map(q=>[q.id,r1(q.x),r1(q.y),Math.ceil(q.hp),q.mhp,q.face,q.iv>0?1:0,q.dead?1:0,q.sk,q.name,q.gw.t,bf(q),q.lvl,q.ga.t,q.gw.r,q.ga.r]),
  e:r.en.filter(m=>vis(m.x,m.y)).map(m=>[m.id,m.k,m.z,r1(m.x),r1(m.y),Math.ceil(m.hp),m.mhp,m.fl>0?1:0,m.m|0,m.eng|0,(m.slow>0?1:0)|(m.stun>0?2:0)|(m.psn>0?4:0)]),
  b:r.bl.filter(b=>vis(b.x,b.y)).map(b=>[r1(b.x),r1(b.y),b.z]),
  pj:r.pb.filter(b=>vis(b.x,b.y)).map(b=>[r1(b.x),r1(b.y),b.k,Math.round(b.a*100)/100]),
@@ -190,18 +228,43 @@ function snapFor(r,p,dn){const VR=270,vis=(x,y)=>Math.abs(x-p.x)<VR&&Math.abs(y-
  v:r.ev.filter(o=>o.to===p.id||(o.to===undefined&&(o.x===undefined||vis(o.x,o.y)))).map(o=>o.a)})}
 /* ---- tin nhắn ---- */
 const nearNpc=(p,i)=>Math.hypot(p.x-NPC[i].x,p.y-NPC[i].y)<44;
+const actives=new Map();
+const okQ=q=>q&&typeof q.txt==='string'&&q.txt.length<80&&['kill','gather','boss','visit'].includes(q.t)&&[q.n,q.pg,q.coin,q.xp].every(Number.isFinite);
+const ser=p=>({v:1,sk:p.sk,lvl:p.lvl,xp:p.xp,coin:p.coin,it:p.it,gw:p.gw,ga:p.ga,gp:p.gp,bz:p.bz,vz:p.vz,q:p.q,sc:p.sc,bk:p.bk,tut:p.tut|0});
+function applyProg(p,g){const n=(v,a,b,d)=>Number.isFinite(+v)?Math.max(a,Math.min(b,Math.floor(+v))):d;
+ p.sk=n(g.sk,0,3,p.sk);p.lvl=n(g.lvl,1,30,1);p.xp=n(g.xp,0,1e6,0);p.coin=n(g.coin,0,1e8,0);
+ for(const k of['w','s','i','g','d','f','p'])p.it[k]=n(g.it&&g.it[k],0,99999,k==='p'?1:0);
+ for(const key of['gw','ga']){const o=g[key]||{};p[key]={t:n(o.t,0,4,0),r:n(o.r,0,3,0),e:n(o.e,0,10,0)}}
+ p.gp=n(g.gp,0,4,0);p.bz=n(g.bz,0,15,0);p.vz=n(g.vz,1,15,1)|1;p.sc=n(g.sc,0,1e9,0);p.bk=n(g.bk,0,1e6,0);p.tut=n(g.tut,0,1,0);
+ p.q=(Array.isArray(g.q)?g.q:[]).filter(okQ).slice(0,3);while(p.q.length<3)p.q.push(genQuest(p))}
+async function saveP(p){if(!p.acct||!p.rec)return;p.rec.prog=ser(p);p.lastSave=Date.now();try{await store.set('u:'+p.acct,p.rec)}catch(e){console.error('lưu tiến trình lỗi:',e.message)}}
+async function doJoin(c,m){let acct=null,rec=null;
+ try{
+  const name0=String(m.name||'').replace(/[^\p{L}\p{N} _-]/gu,'').trim().slice(0,10)||'ẨN DANH';
+  if(m.token){const u=await verifyToken(m.token);if(!u){send(c,{t:'err',m:'Phiên đăng nhập đã hết hạn, hãy đăng nhập lại',auth:1});return}
+   if(actives.has(u)){send(c,{t:'err',m:'Tài khoản đang được dùng ở nơi khác'});return}
+   rec=await store.get('u:'+u);if(!rec){send(c,{t:'err',m:'Không tìm thấy tài khoản',auth:1});return}acct=u;actives.set(u,c)}
+  let r;
+  if(m.mode==='code'){r=rooms.get(String(m.code||'').toUpperCase().slice(0,4));if(!r){send(c,{t:'err',m:'Không tìm thấy phòng này'});if(acct)actives.delete(acct);return}}else r=newRoom();
+  if(r.pl.size>=MAXP){send(c,{t:'err',m:'Phòng đã đầy ('+MAXP+' người)'});if(acct)actives.delete(acct);return}
+  const p=Object.assign({id:nid++,name:rec?rec.name:name0,sk:(+m.sk|0)&3,last:Date.now(),seen:Date.now(),c,acct,rec,lastSave:Date.now(),chatT:0},fresh());
+  if(rec&&rec.prog)applyProg(p,rec.prog);else for(let i=0;i<3;i++)p.q.push(genQuest(p));
+  refresh(p);p.hp=p.mhp;r.pl.set(p.id,p);c.p=p;c.r=r;c.acct=acct;
+  send(c,{t:'joined',id:p.id,code:r.code,max:MAXP,ww:WW,nodes:r.nodes.map(n=>[n.t,Math.round(n.x),Math.round(n.y)]),bh:BH,cx:CX,npc:NPC,skn:SKN,sku:SKU,br:BR,acct:acct?rec.name:null,sk:p.sk,tut:p.tut|0,saved:!!(rec&&rec.prog),store:store.kind});
+  if(acct)saveP(p)
+ }catch(e){console.error('join lỗi:',e.message);send(c,{t:'err',m:'Không vào được phòng, hãy thử lại'});if(acct)actives.delete(acct)}
+ finally{c.joining=false}}
 function onMsg(c,s){let m;try{m=JSON.parse(s)}catch(e){return}if(!m||typeof m!=='object')return;
- if(m.t==='join'&&!c.p){const name=String(m.name||'').replace(/[^\p{L}\p{N} _-]/gu,'').trim().slice(0,10)||'ẨN DANH';let r;
-  if(m.mode==='code'){r=rooms.get(String(m.code||'').toUpperCase().slice(0,4));if(!r){send(c,{t:'err',m:'Không tìm thấy phòng này'});return}}else r=newRoom();
-  if(r.pl.size>=MAXP){send(c,{t:'err',m:'Phòng đã đầy ('+MAXP+' người)'});return}
-  const p=Object.assign({id:nid++,name,sk:(+m.sk|0)&3,last:Date.now(),seen:Date.now(),c},fresh());for(let i=0;i<3;i++)p.q.push(genQuest(p));r.pl.set(p.id,p);c.p=p;c.r=r;
-  send(c,{t:'joined',id:p.id,code:r.code,max:MAXP,ww:WW,nodes:r.nodes.map(n=>[n.t,Math.round(n.x),Math.round(n.y)]),bh:BH,cx:CX,npc:NPC,skn:SKN,sku:SKU,br:BR})}
- else if(!c.p)return;
- else if(m.t==='in'){const p=c.p,now=Date.now(),dt=Math.min(.3,(now-p.last)/1000);p.last=now;p.seen=now;if(p.dead||now<p.ig)return;
+ if(m.t==='join'){if(!c.p&&!c.joining){c.joining=true;doJoin(c,m)}return}
+ if(!c.p)return;
+ if(m.t==='in'){const p=c.p,now=Date.now(),dt=Math.min(.3,(now-p.last)/1000);p.last=now;p.seen=now;if(p.dead||now<p.ig)return;
   if(!Number.isFinite(+m.x)||!Number.isFinite(+m.y))return;
   let nx=cl(+m.x,10,WW-10),ny=cl(+m.y,10,WW-10);const dx=nx-p.x,dy=ny-p.y,d=Math.hypot(dx,dy),mx=260*dt+3;
-  if(d>mx){nx=p.x+dx/d*mx;ny=p.y+dy/d*mx}p.x=nx;p.y=ny;p.face=m.f<0?-1:1;if(m.d&&p.dcd<=0){p.dcd=1.1;p.iv=Math.max(p.iv,.3)}}
- else{const p=c.p,r=c.r;
+  if(d>mx){nx=p.x+dx/d*mx;ny=p.y+dy/d*mx}p.x=nx;p.y=ny;p.face=m.f<0?-1:1;if(m.d&&p.dcd<=0){p.dcd=1.1;p.iv=Math.max(p.iv,.3)}return}
+ {const p=c.p,r=c.r;
+  if(m.t==='chat'){const now=Date.now();if(now-p.chatT<1100)return;const t=String(m.m||'').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,80);if(!t)return;p.chatT=now;ev(r,['chat',p.id,p.name,t]);return}
+  if(m.t==='emote'){const i=m.i|0;if(i<0||i>7)return;const now=Date.now();if(now-(p.emoT||0)<600)return;p.emoT=now;ev(r,['emo',p.id,i]);return}
+  if(m.t==='tut'){p.tut=1;return}
   if(m.t==='skill')cast(r,p,m.i|0);
   else if(m.t==='pot'){if(!p.dead&&p.it.p>0&&p.pcd<=0&&p.hp<p.mhp){p.it.p--;p.pcd=8;p.hp=Math.min(p.mhp,p.hp+p.mhp*.5);ev(r,['sy',r1(p.x),r1(p.y-12),'+HP','#ff8a8a'],p.x,p.y);toast(r,p,'Dùng bình máu','#ff9a9a')}}
   else if(m.t==='craft'&&!p.dead){const s=m.s|0;if(s<0||s>2)return;const cur=s===0?p.gw:s===1?p.ga:{t:p.gp,r:0,e:0},nt=cur.t+1;if(nt>4)return;
@@ -220,10 +283,10 @@ function onMsg(c,s){let m;try{m=JSON.parse(s)}catch(e){return}if(!m||typeof m!==
   else if(m.t==='chest'&&nearNpc(p,3)){const k=String(m.k);if(!(k in r.chest))return;let n=Math.max(-100,Math.min(100,m.n|0));if(!n)return;
    if(n>0){n=Math.min(n,p.it[k]);p.it[k]-=n;r.chest[k]+=n}else{n=Math.min(-n,r.chest[k]);r.chest[k]-=n;p.it[k]+=n}}
   else if(m.t==='claim'&&nearNpc(p,2)){const q=p.q[m.i|0];if(!q||q.pg<q.n)return;addCoin(r,p,q.coin);addXp(r,p,q.xp);if(q.gear)giveGear(r,p,q.gear.s,q.gear.t,rollRar(true));p.sc+=q.coin;p.q[m.i|0]=genQuest(p);toast(r,p,'Hoàn thành nhiệm vụ!','#7dff7d')}}}
-function onClose(c){conns.delete(c);if(c.p&&c.r){const p=c.p;if(p.sc>0){addScore({name:p.name,score:Math.round(p.sc),bosses:p.bk,t:Date.now()});for(const q of conns)if(!q.p)send(q,{t:'lb',l:LB})}c.r.pl.delete(p.id);if(!c.r.pl.size)rooms.delete(c.r.code)}}
+function onClose(c){conns.delete(c);if(c.acct){actives.delete(c.acct);if(c.p)saveP(c.p)}if(c.p&&c.r){const p=c.p;if(p.sc>0){addScore({name:p.name,score:Math.round(p.sc),bosses:p.bk,t:Date.now()});for(const q of conns)if(!q.p)send(q,{t:'lb',l:LB})}c.r.pl.delete(p.id);if(!c.r.pl.size)rooms.delete(c.r.code)}}
 setInterval(()=>{const now=Date.now();
- for(const r of [...rooms.values()]){for(const p of [...r.pl.values()])if(now-p.seen>20000)p.c.sock.destroy();
+ for(const r of [...rooms.values()]){for(const p of [...r.pl.values()]){if(now-p.seen>20000)p.c.sock.destroy();else if(p.acct&&now-p.lastSave>60000)saveP(p)}
   if(!r.pl.size)continue;update(r);
   if(++r.tick%2===0){const dn=r.nodes.filter(n=>n.dead).map(n=>n.id);for(const p of r.pl.values())send(p.c,snapFor(r,p,dn));r.ev=[]}}},1000*DT);
 if(require.main===module)srv.listen(PORT,()=>console.log('Pixel Survivor Online chạy tại cổng '+PORT));
-module.exports={srv,rooms,zoneAt,BH,NPC,CX,cast,dmgOf};
+module.exports={srv,rooms,zoneAt,BH,NPC,CX,cast,dmgOf,store};
