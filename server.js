@@ -96,7 +96,7 @@ function gen(seed){let s=seed>>>0;const rn=()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=M
  const camps=[];[12,14,14,16].forEach((n,z)=>{for(let i=0,g=0;i<n&&g<500;g++){const x=40+rn()*(WW-80),y=40+rn()*(WW-80);if(zoneAt(x,y)!==z||near(x,y,110)||(z===0&&Math.hypot(x-CX,y-CX)<160))continue;camps.push({x,y,z,n:2+(rn()<.5?1:0)});i++}});
  return{nodes,camps}}
 const rooms=new Map();let nid=1;
-const fresh=()=>({x:CX+R(-12,12),y:CX+34,hp:100,mhp:100,hun:100,it:{w:0,s:0,i:0,g:0,d:0,f:0,p:1},coin:0,lvl:1,xp:0,gw:{t:0,r:0,e:0},ga:{t:0,r:0,e:0},gp:0,atk:0,iv:0,dcd:0,cds:[0,0,0],pcd:0,sh:0,dmx:0,shd:0,dead:false,rt:0,sc:0,bk:0,face:1,nsT:5,eatT:0,msg:0,q:[],bz:0,vz:1,ig:0});
+const fresh=()=>({x:CX+R(-12,12),y:CX+8+R(-4,4),hp:100,mhp:100,hun:100,it:{w:0,s:0,i:0,g:0,d:0,f:0,p:1},coin:0,lvl:1,xp:0,gw:{t:0,r:0,e:0},ga:{t:0,r:0,e:0},gp:0,atk:0,iv:0,dcd:0,cds:[0,0,0],pcd:0,sh:0,dmx:0,shd:0,dead:false,rt:0,sc:0,bk:0,face:1,nsT:5,eatT:0,msg:0,q:[],bz:0,vz:1,ig:0});
 const ev=(r,a,x,y,to)=>r.ev.push({a,x,y,to}),toast=(r,p,t,c)=>ev(r,['lt',t,c||'#fff'],undefined,undefined,p.id);
 function newRoom(){let code;do code=Math.random().toString(36).slice(2,6).toUpperCase();while(rooms.has(code));
  const r={code,pl:new Map(),tick:0,seed:(Math.random()*4e9)>>>0};rooms.set(code,r);initWorld(r);return r}
@@ -139,6 +139,7 @@ function killMon(r,e,p){const z=e.z;
   if(Math.random()<.4)addRes(r,p,'f',1);if(Math.random()<.35&&z>0)addRes(r,p,RK[z===3?3:z],1);if(Math.random()<.05)giveGear(r,p,Math.random()<.5?0:1,Math.min(4,z+(Math.random()<.25?1:0)),rollRar(false))}}
 /* ---- kỹ năng ---- */
 const stun=(e,t)=>{e.stun=Math.max(e.stun||0,e.k===3?t*.3:t)};
+const r_=e=>Math.min(12,e.r);
 function aimOf(r,p){let t=null,bd=210;for(const e of r.en){if(e.dead)continue;const d=Math.hypot(e.x-p.x,e.y-p.y);if(d<bd){bd=d;t=e}}return t?{a:Math.atan2(t.y-p.y,t.x-p.x),x:t.x,y:t.y}:{a:p.face<0?Math.PI:0,x:p.x+p.face*60,y:p.y}}
 function aoe(r,p,x,y,rad,dm,fn){for(const e of r.en){if(e.dead)continue;if(Math.hypot(e.x-x,e.y-y)-e.r<rad){hurt(r,e,dm,p);if(!e.dead&&fn)fn(e)}}}
 function shoot(r,p,a,k,mul,o){r.pb.push({x:p.x,y:p.y-2,vx:Math.cos(a)*o.sp,vy:Math.sin(a)*o.sp,l:o.l,d:dmgOf(p)*mul,k,own:p.id,pr:!!o.pr,rad:o.rad||0,hit:new Set(),psn:o.psn||0,a})}
@@ -161,22 +162,25 @@ function boom(r,b,o){b.ex=1;aoe(r,o,b.x,b.y,b.rad,b.d);ev(r,['fx','boom',r1(b.x)
 /* ---- vòng cập nhật ---- */
 function update(r){r.time+=DT;const tod=(r.time%CYCLE)/CYCLE,night=tod>=.52&&tod<.97,all=[...r.pl.values()];
  for(const p of all){p.iv-=DT;p.dcd-=DT;p.sh-=DT;p.dmx-=DT;p.shd-=DT;p.pcd-=DT;for(let i=0;i<3;i++)p.cds[i]-=DT;
-  if(p.dead){p.rt-=DT;if(p.rt<=0){p.dead=false;p.hp=p.mhp;p.hun=Math.max(p.hun,60);p.x=CX+R(-15,15);p.y=CX+R(25,45);p.iv=2}}
+  if(p.dead){p.rt-=DT;if(p.rt<=0){p.dead=false;p.hp=p.mhp;p.hun=Math.max(p.hun,60);p.x=CX+R(-15,15);p.y=CX+R(0,20);p.iv=2}}
   else{const z=zoneAt(p.x,p.y);if(!(p.vz&1<<z)){p.vz|=1<<z;qProg(p,'visit',z,1);ev(r,['bn','Khám phá: '+ZNS[z],'#9cd0ff'],undefined,undefined,p.id)}}}
  const ps=all.filter(p=>!p.dead),tps=ps.filter(p=>p.shd<=0&&!inBase(p));
  for(const p of ps){p.hun=Math.max(0,p.hun-DT*.7);
   if(p.hun<35&&p.it.f>0){p.eatT-=DT;if(p.eatT<=0){p.it.f--;p.hun=Math.min(100,p.hun+28);p.hp=Math.min(p.mhp,p.hp+5);p.eatT=.6;ev(r,['sy',r1(p.x),r1(p.y-10),'ĂN','#7dff7d'],p.x,p.y)}}
   if(p.hun<=0){p.hp-=2*DT;if(p.hp<=0){die(r,p);continue}}else if(p.hun>50&&p.hp<p.mhp)p.hp=Math.min(p.mhp,p.hp+DT*(inBase(p)?4:1));
-  p.atk-=DT;if(p.atk>0)continue;const rng=22+p.gw.t*3;let tg=null,bd=1e9;
+  p.atk-=DT;if(p.atk>0)continue;const cls=p.sk,ranged=cls>0,rng=ranged?[0,118,142,84][cls]+p.gw.t*4:22+p.gw.t*3;let tg=null,bd=1e9;
   for(const e of r.en){if(e.dead)continue;const d=Math.hypot(e.x-p.x,e.y-p.y)-e.r;if(d<rng&&d<bd){bd=d;tg=e}}
-  if(tg&&!inBase(p)){const dm=dmgOf(p);for(const e of r.en){if(e.dead)continue;const dx=e.x-p.x,dy=e.y-p.y,d=Math.hypot(dx,dy)||1;if(d-e.r<rng){const kb=e.k===3?1.5:6;hurt(r,e,dm,p);if(!e.dead){e.x+=dx/d*kb;e.y+=dy/d*kb;e.eng=1}}}
-   ev(r,['sl',p.id,Math.round(Math.atan2(tg.y-p.y,tg.x-p.x)*100)/100],p.x,p.y);p.atk=Math.max(.3,.6-p.gw.t*.05)}
-  else if(!tg){let nd=null,bn=1e9;for(const n of r.nodes){if(n.dead)continue;const d=Math.hypot(n.x-p.x,n.y-p.y);if(d<22&&d<bn){bn=d;nd=n}}
-   if(nd){if(NR[nd.t]>p.gp){p.atk=.5;if((p.msg-=.5)<=0){p.msg=3;toast(r,p,'Cần cuốc '+TN[NR[nd.t]]+' để đào quặng này','#ffb36b')}}else{nd.hp-=PW[p.gp];ev(r,['nh',nd.id],nd.x,nd.y);p.atk=.45;if(nd.hp<=0)harvest(r,p,nd)}}}}
+  let nd=null,bn=1e9;for(const n of r.nodes){if(n.dead)continue;const d=Math.hypot(n.x-p.x,n.y-p.y);if(d<22&&d<bn){bn=d;nd=n}}
+  const cdb=Math.max(.3,.6-p.gw.t*.05);
+  if(tg&&!inBase(p)&&!(nd&&bd>60)){
+   if(!ranged){const dm=dmgOf(p);for(const e of r.en){if(e.dead)continue;const dx=e.x-p.x,dy=e.y-p.y,d=Math.hypot(dx,dy)||1;if(d-e.r<rng){const kb=e.k===3?1.5:6;hurt(r,e,dm,p);if(!e.dead){e.x+=dx/d*kb;e.y+=dy/d*kb;e.eng=1}}}
+    ev(r,['sl',p.id,Math.round(Math.atan2(tg.y-p.y,tg.x-p.x)*100)/100],p.x,p.y);p.atk=cdb}
+   else{const a=Math.atan2(tg.y-p.y,tg.x-p.x),sp=[0,190,250,210][cls];shoot(r,p,a,[0,4,1,5][cls],[0,1,.95,.8][cls],{sp,l:(rng+r_(tg))/sp});ev(r,['at',p.id,Math.round(a*100)/100],p.x,p.y);p.atk=cdb*[1,1.2,1.05,.75][cls]}}
+  else if(nd){if(NR[nd.t]>p.gp){p.atk=.5;if((p.msg-=.5)<=0){p.msg=3;toast(r,p,'Cần cuốc '+TN[NR[nd.t]]+' để đào quặng này','#ffb36b')}}else{nd.hp-=PW[p.gp];ev(r,['nh',nd.id],nd.x,nd.y);p.atk=.45;if(nd.hp<=0)harvest(r,p,nd)}}}
  /* đạn kỹ năng & vùng phép */
  for(const b of r.pb){const o=r.pl.get(b.own);b.x+=b.vx*DT;b.y+=b.vy*DT;b.l-=DT;if(!o){b.l=0;continue}
   for(const e of r.en){if(e.dead||b.hit.has(e.id))continue;if(Math.hypot(e.x-b.x,e.y-b.y)<e.r+3){b.hit.add(e.id);
-   if(b.rad){boom(r,b,o);b.l=0;break}hurt(r,e,b.d,o);ev(r,['bu',r1(b.x),r1(b.y),b.k===3?'#7aff7a':'#fff',4],b.x,b.y);if(b.psn&&!e.dead){e.psn=4;e.pd=b.d*.5;e.pb=b.own}if(!b.pr){b.l=0;break}}}
+   if(b.rad){boom(r,b,o);b.l=0;break}hurt(r,e,b.d,o);ev(r,['bu',r1(b.x),r1(b.y),b.k===3||b.k===5?'#7aff7a':b.k===4?'#c89aff':'#fff',4],b.x,b.y);if(b.psn&&!e.dead){e.psn=4;e.pd=b.d*.5;e.pb=b.own}if(!b.pr){b.l=0;break}}}
   if(b.l<=0&&b.rad&&!b.ex)boom(r,b,o)}
  r.pb=r.pb.filter(b=>b.l>0);
  for(const z of r.zn){z.t-=DT;const o=r.pl.get(z.own);if(!o){z.t=-1;continue}
