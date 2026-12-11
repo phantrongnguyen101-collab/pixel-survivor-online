@@ -86,6 +86,7 @@ const RK=['w','s','i','g','d'],RES={w:'GỖ',s:'ĐÁ',i:'SẮT',g:'VÀNG',d:'KIM
 const SKU=[1,3,6],SKC=[[5,14,20],[4,10,22],[5,8,20],[5,8,22]],SKN=[['Chém Xoáy','Khiên Thánh','Giáng Sấm'],['Cầu Lửa','Băng Giá','Mưa Sao Băng'],['Loạt Tên','Tên Xuyên','Mưa Tên'],['Tập Kích','Phi Tiêu Độc','Bóng Đêm']];
 const BUY=[{n:'Thức ăn x5',c:12,it:{f:5}},{n:'Bình máu',c:30,it:{p:1}},{n:'Gỗ x10',c:25,it:{w:10}},{n:'Đá x10',c:35,it:{s:10}},{n:'Sắt x3',c:90,it:{i:3}},{n:'Vàng x3',c:220,it:{g:3}},{n:'Kim cương x2',c:600,it:{d:2}}];
 const SELLP={w:1,s:2,i:6,g:14,d:40,f:2},ENCH=[1,.95,.9,.8,.7,.6,.5,.4,.3,.2];
+const reachOf=(t,z)=>t===0?(z===1?[34,14]:[30,10]):(t===3||t===4)?[28,7]:[22,0];   // [bán kính đào, độ cao tâm tán lá so với gốc]
 const E8=e=>1+.08*e,xpNeed=l=>30+l*28;
 const maxHp=p=>100+Math.round(MHB[p.ga.t]*RM[p.ga.r]*E8(p.ga.e))+6*(p.lvl-1),defOf=p=>AD[p.ga.t]*RM[p.ga.r]*E8(p.ga.e),dmgOf=p=>WD[p.gw.t]*RM[p.gw.r]*E8(p.gw.e)*(1+.04*(p.lvl-1))*(p.dmx>0?2:1);
 const inBase=p=>Math.hypot(p.x-CX,p.y-CX)<BR,refresh=p=>{const m=maxHp(p);if(m>p.mhp)p.hp+=m-p.mhp;p.mhp=m;p.hp=Math.min(p.hp,m)};
@@ -100,7 +101,7 @@ const fresh=()=>({x:CX+R(-12,12),y:CX+8+R(-4,4),hp:100,mhp:100,hun:100,it:{w:0,s
 const ev=(r,a,x,y,to)=>r.ev.push({a,x,y,to}),toast=(r,p,t,c)=>ev(r,['lt',t,c||'#fff'],undefined,undefined,p.id);
 function newRoom(){let code;do code=Math.random().toString(36).slice(2,6).toUpperCase();while(rooms.has(code));
  const r={code,pl:new Map(),tick:0,seed:(Math.random()*4e9)>>>0};rooms.set(code,r);initWorld(r);return r}
-function initWorld(r){const w=gen(r.seed);r.nodes=w.nodes.map((n,i)=>({id:i,t:n[0],x:n[1],y:n[2],hp:NH[n[0]],dead:0,rt:0}));
+function initWorld(r){const w=gen(r.seed);r.nodes=w.nodes.map((n,i)=>({id:i,t:n[0],x:n[1],y:n[2],hp:NH[n[0]],dead:0,rt:0,rc:reachOf(n[0],zoneAt(n[1],n[2]))}));
  r.camps=w.camps.map(c=>({...c,cnt:0,t:R(5,15)}));r.en=[];r.bl=[];r.pb=[];r.zn=[];r.ev=[];r.eid=1;r.time=CYCLE*.1;r.bAlive=[0,0,0,0];r.bT=[0,0,0,0];r.won=false;r.chest={w:0,s:0,i:0,g:0,d:0,f:0,p:0};
  BH.forEach((h,z)=>spawnBoss(r,z));for(const c of r.camps)while(c.cnt<c.n){mkMon(r,c.z,c.x+R(-18,18),c.y+R(-18,18),c,false);c.cnt++}}
 function spawnBoss(r,z){const[x,y]=BH[z];r.en.push({id:r.eid++,k:3,z,x,y,hx:x,hy:y,hp:BHP[z],mhp:BHP[z],r:18,sp:20+z*3,dmg:BD[z],fl:0,m:0,t:0,sh:2.5,ch:4,sm:9,eng:0,p2:0,vx:0,vy:0,ph:R(0,6)});r.bAlive[z]=1}
@@ -170,7 +171,7 @@ function update(r){r.time+=DT;const tod=(r.time%CYCLE)/CYCLE,night=tod>=.52&&tod
   if(p.hun<=0){p.hp-=2*DT;if(p.hp<=0){die(r,p);continue}}else if(p.hun>50&&p.hp<p.mhp)p.hp=Math.min(p.mhp,p.hp+DT*(inBase(p)?4:1));
   p.atk-=DT;if(p.atk>0)continue;const cls=p.sk,ranged=cls>0,rng=ranged?[0,118,142,84][cls]+p.gw.t*4:22+p.gw.t*3;let tg=null,bd=1e9;
   for(const e of r.en){if(e.dead)continue;const d=Math.hypot(e.x-p.x,e.y-p.y)-e.r;if(d<rng&&d<bd){bd=d;tg=e}}
-  let nd=null,bn=1e9;for(const n of r.nodes){if(n.dead)continue;const d=Math.hypot(n.x-p.x,n.y-p.y);if(d<22&&d<bn){bn=d;nd=n}}
+  let nd=null,bn=1e9;for(const n of r.nodes){if(n.dead)continue;const d=Math.hypot(n.x-p.x,n.y-n.rc[1]-p.y);if(d<n.rc[0]&&d<bn){bn=d;nd=n}}
   const cdb=Math.max(.3,.6-p.gw.t*.05);
   if(tg&&!inBase(p)&&!(nd&&bd>60)){
    if(!ranged){const dm=dmgOf(p);for(const e of r.en){if(e.dead)continue;const dx=e.x-p.x,dy=e.y-p.y,d=Math.hypot(dx,dy)||1;if(d-e.r<rng){const kb=e.k===3?1.5:6;hurt(r,e,dm,p);if(!e.dead){e.x+=dx/d*kb;e.y+=dy/d*kb;e.eng=1}}}
